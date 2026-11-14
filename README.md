@@ -8,7 +8,7 @@ The same pipeline, now on a second dataset: **does a person earn more than 50,00
 #### How to run it
 
 ```bash
-python main.py                      # COMPAS, exactly as before (config.yaml)
+python main.py                      # COMPAS
 python main.py config_adult.yaml    # Adult income
 ```
 
