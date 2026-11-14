@@ -6,6 +6,14 @@ data:
   target: "two_year_recid"
   sensitive_attr: "race"          # excluded from model features, used only to audit fairness
   drop_columns: ["id", "decile_score", "score_text"]  # identifiers / COMPAS's own score, not our model's inputs
+  extras_columns: ["score_text"]  # week 9: kept next to the data (never a feature) for the fairness report
+
+# Week 9: the fairness report compares our model with an existing score, if one is named here
+fairness:
+  reference: {column: "score_text", negative_value: "Low", label: "COMPAS's own score"}
+
+# Week 9: feature sets added by add_engineered_features() (src/preprocessing.py), by name
+engineered_features: ["compas"]   # juv_total, total_priors, juv_per_year_since_14, priors_per_adult_year
 
 split:
   test_size: 0.2

@@ -2,23 +2,29 @@
 Entry point for the baseline predictive pipeline.
 
 Run with:
-    python main.py
+    python main.py                      # COMPAS (config.yaml)
+    python main.py config_adult.yaml    # week 9: any other config file
 
 This orchestrates the full pipeline:
     load config -> load data -> clean -> engineered features -> split (development / locked test)
     -> [feature selection inside the pipeline] -> no-model floor + cross-validate on development (every metric) -> [tune: nested CV + Optuna study]
-    -> reports -> refit final model -> save results + scoreboard row
+    -> reports -> refit final model -> save results + scoreboard row -> [predict new rows]
 """
+import os
 import shutil
+import sys
 import tempfile
 import time
 from datetime import datetime
 
+import pandas as pd
 import yaml
 from sklearn.model_selection import StratifiedKFold
 
 from src.data import load_data
-from src.preprocessing import data_cleaning, preprocess, drop_duplicate_rows, add_engineered_features
+from src.preprocessing import (
+    data_cleaning, preprocess, drop_duplicate_rows, add_engineered_features, split_features_target,
+)
 from src.model import build_pipeline, describe_selection
 from src.evaluate import (
     build_cv, build_scorers, cross_validate_pipeline, cv_report, oof_classification_report, fairness_report,
@@ -28,12 +34,37 @@ from src.results import save_run, save_scores
 
 
 def load_config(path: str = "config.yaml") -> dict:
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
+def predict_new(pipeline, config: dict) -> str:
+    """
+    Week 9: predicts the rows of `predict.path` (data with no target) with the refit pipeline.
+    Same cleaning and features as the training data, but NO drop_duplicate_rows: every row
+    needs a prediction. Saves id, probability and 0/1 prediction; rows out = rows in.
+    """
+    predict_config = config["predict"]
+    new = load_data(predict_config["path"])
+    df = data_cleaning(new, config["diagnostics"])
+    df = add_engineered_features(df, config.get("engineered_features"))
+    X_new, _, _ = split_features_target(df, config["data"], config["preprocessing"]["mnar_indicator_sources"])
+    threshold = predict_config.get("threshold", 0.5)
+    proba = pipeline.predict_proba(X_new)[:, 1]
+    id_column = config["diagnostics"]["id_column"]
+    out = pd.DataFrame({id_column: df[id_column].values, "probability": proba,
+                        "prediction": (proba >= threshold).astype(int)})
+    if len(out) != len(new):
+        raise RuntimeError(f"{len(new)} rows in, {len(out)} predictions out: every row needs a prediction")
+    os.makedirs(os.path.dirname(predict_config["output"]) or ".", exist_ok=True)
+    out.to_csv(predict_config["output"], index=False)
+    return (f"Predictions for {predict_config['path']}: {len(out)} rows in, {len(out)} out "
+            f"(threshold {threshold}, {out['prediction'].mean():.1%} predicted 1) -> {predict_config['output']}")
+
+
 def main():
-    config = load_config()
+    config_path = sys.argv[1] if len(sys.argv) > 1 else "config.yaml"   # week 9: one config per problem
+    config = load_config(config_path)
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
     start = time.time()
     model_type = config["model"]["type"]
@@ -42,7 +73,7 @@ def main():
     df = data_cleaning(df, config['diagnostics'])
 
     df = drop_duplicate_rows(df, config['diagnostics']['id_column'])
-    df = add_engineered_features(df)
+    df = add_engineered_features(df, config.get("engineered_features"))   # week 9: named in the config
 
     # From here on, every decision uses the development set only; the test set stays locked.
     X_dev, X_test, y_dev, y_test, extras_dev, extras_test = preprocess(
@@ -63,6 +94,7 @@ def main():
     selection_config = config.get("feature_selection") or {}
     selection_enabled = selection_config.get("enabled", False)
     selection = describe_selection(selection_config)
+    print(f"Config: {config_path}   |   data: {config['data']['path']}")
     print(f"Model: {model_type}   |   selection metric: {selection_metric}   |   "
           f"{cv_config['n_splits']}-fold CV   |   feature selection: {selection}")
     print(f"Data:  {len(X_dev)} development rows   |   {len(X_test)} test rows locked away (not used)")
@@ -77,10 +109,10 @@ def main():
     fold_scores, oof_proba = cross_validate_pipeline(pipeline, X_dev, y_dev, cv, scorers, selection_metric, n_jobs)
     floor, untuned = floor_scores["validation"].mean(), fold_scores["validation"].mean()
 
-    print("\nDefault hyperparameters (config.yaml)")
+    print(f"\nDefault hyperparameters ({config_path})")
     print(f"  {selection_metric}: {untuned:.3f} ± {fold_scores['validation'].std(ddof=1):.3f}   "
           f"train-validation gap: {fold_scores['gap'].mean():+.3f}   no-model floor: {floor:.3f}")
-    report = (f"Hyperparameters from config.yaml: {config['model'].get('params')}\n\n"
+    report = (f"Hyperparameters from {config_path}:{config['model'].get('params')}\n\n"
               + cv_report(fold_scores, metrics, selection_metric, "Cross-validation")
               + f"\n\nNo-model floor (dummy, same folds): {selection_metric} = {floor:.3f}")
     final_scores = fold_scores
@@ -92,7 +124,7 @@ def main():
     if tuning_enabled:
         search_spaces = tuning_config.get("search_spaces") or {}
         if model_type not in search_spaces:
-            raise ValueError(f"tuning.enabled is true, but config.yaml has no search space for "
+            raise ValueError(f"tuning.enabled is true, but {config_path} has no search space for "
                              f"'{model_type}'. Add one under tuning.search_spaces, or set enabled: false.")
         search_space = dict(search_spaces[model_type])
         if selection_enabled:   # week 8: how much to select is tuned with the model (nested CV keeps it honest)
@@ -127,7 +159,9 @@ def main():
     for name in metrics:
         print(f"  {name:<18s} {final_scores[name].mean():.3f} ± {final_scores[name].std(ddof=1):.3f}")
     report += "\n\n" + oof_classification_report(y_dev, oof_proba)
-    report += "\n" + fairness_report(y_dev, oof_proba, extras_dev, sensitive_attr=config["data"]["sensitive_attr"])
+    # week 9: the comparison with an existing score (COMPAS's own) only runs if the config names one
+    report += "\n" + fairness_report(y_dev, oof_proba, extras_dev, sensitive_attr=config["data"]["sensitive_attr"],
+                                     reference=(config.get("fairness") or {}).get("reference"))
 
     # CV only estimates how good the recipe is; the model you'd actually use is refit on all development rows
     # (with tuning on, `pipeline` already carries the tuned hyperparameters)
@@ -140,6 +174,10 @@ def main():
         kept_line = f"Features kept: {len(kept)} of {n_features}: {', '.join(kept)}"
         print(f"\n{kept_line}")
         report += kept_line + "\n"
+    if config.get("predict"):   # week 9: the refit model predicts the new, unlabelled rows
+        predictions = predict_new(pipeline, config)
+        print(f"\n{predictions}")
+        report += predictions + "\n"
 
     # week 7: one row per run on the scoreboard -- only runs on the same data and metric are compared
     row = {"run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,

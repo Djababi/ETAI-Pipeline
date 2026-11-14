@@ -1,6 +1,57 @@
 
 ## Conclusions
 
+### week 9: Beyond COMPAS (option A: Adult income)
+
+The same pipeline, now on a second dataset: **does a person earn more than 50,000 USD a year?** (UCI Adult, 1994 US Census, `data/adult_train.csv`, 6,000 people, 24% earn > 50K).
+
+#### How to run it
+
+```bash
+python main.py                      # COMPAS, exactly as before (config.yaml)
+python main.py config_adult.yaml    # Adult income
+```
+
+Each problem has its own config file and its own output folder (`results/` for COMPAS, `results_adult/` for Adult), so their scoreboards never mix. The Adult run ends by predicting the 2,000 new people in `data/adult_new.csv` and saving them to **`predictions/adult_new_predictions.csv`** (`id`, `probability`, `prediction`; 2,000 rows in, 2,000 rows out).
+
+#### My choices for Adult
+
+**Sensitive attribute: `sex`.** It is never a feature, and the fairness report audits it. `race` stays in as a feature. In the end, feature selection didn't keep it anyway.
+
+
+#### What broke, why, and how I fixed it
+
+| What broke | Why | Fix |
+|---|---|---|
+| `main.py` could only run COMPAS | it always opened `config.yaml` | `python main.py <config>`, with `config.yaml` as the default |
+| `KeyError: 'canonical_categories'` in cleaning | the cleaning code expected every COMPAS section to exist (Adult has no spelling variants) | the optional sections (`canonical_categories`, `numeric_text_columns`, ...) default to empty |
+| `add_engineered_features()` crashed | it used COMPAS columns by name (`juv_fel_count`, `priors_count`, ...) | features are grouped into named sets, and each config lists the sets it wants (`engineered_features: ["compas"]`, Adult: `[]`) |
+| The fairness report crashed | it always compared with COMPAS's own score (`score_text`), and the word "reoffend" was written in it | the comparison only runs if the config names a reference score (`fairness.reference`). The text now just says "true label 0, predicted 1" |
+| `score_text` was kept "for fairness" by name | hardcoded in `split_features_target()` | the config lists these columns (`data.extras_columns`) |
+| `?` cleaning only worked by luck | it picked text columns with `select_dtypes("object")`. pandas 3 reads text as `str` and only includes it through an old compatibility rule (with a warning) | it now asks for `["object", "str"]` explicitly |
+| No way to predict new people | the pipeline only evaluated, it never predicted | `predict_new()` in `main.py`: same cleaning, no duplicate dropping, and it checks rows out = rows in |
+| Settings that only fit COMPAS | `age >= 18`, `kbest` up to 13 features, a shared `results/` folder | written again in `config_adult.yaml` (age ≥ 17, `k` up to 38, `results_adult/`) |
+
+
+
+#### Results
+
+XGBoost, target encoding, robust scaling, the same 5 folds. Tuned runs use nested CV with 15 Optuna trials. Targets: ROC-AUC ≥ 0.90, accuracy ≥ 0.855, F1 ≥ 0.66.
+
+| Run | ROC-AUC | Accuracy | F1 | Features kept | Time |
+|---|---|---|---|---|---|
+| No model (always "≤ 50K") | 0.500 | 0.76 | 0.00 | — | — |
+| Default hyperparameters, `vote` selection | 0.901 ± 0.012 | 0.848 ❌ | 0.669 | 8 of 38 | 13 s |
+| Tuned, no selection | 0.906 ± 0.014 | 0.856 | 0.652 ❌ | 38 of 38 | 47 s |
+| **Tuned, `vote` selection** (final) | **0.908 ± 0.015** | **0.858** | **0.669** | **8 of 38** | 90 s |
+
+The final run reaches **all three targets**. Compared with no selection (corrected paired t-test, ROC-AUC): +0.003, better in 5 of 5 folds, p = 0.09. That's a consistent gain, but too small to be sure it isn't noise.
+
+**Features kept (8):** `age`, `education_num`, `capital_gain`, `capital_loss`, `hours_per_week`, `marital_status`, `occupation`, `relationship`. **None of the `v01`–`v25` columns were kept**, and neither was `race`, `workclass` or `native_country`. Tuning chose `min_votes = 1` (a feature needs only one vote), and only these 8 got one.
+
+**Fairness (sex, out-of-fold, threshold 0.5):** false positive rate 0.02 for women vs 0.09 for men. Men are wrongly predicted to earn > 50K more often, partly because far more men than women earn > 50K in this 1994 data.
+
+
 ### week 8: Feature selection (+ XGBoost)
 
 **Results** (XGBoost, tuned, nested CV with 15 trials, the same 5 folds, ROC-AUC; corrected paired t-test against *no selection*):
@@ -143,8 +194,10 @@ go on.
 ```
 .
 ├── main.py                # entry point: run the whole pipeline
-├── config.yaml             # all tunable settings live here
+├── config.yaml             # all tunable settings live here (COMPAS)
+├── config_adult.yaml       # week 9: the same settings for the Adult income data
 ├── requirements.txt
+├── predictions/            # week 9: predictions for data/adult_new.csv
 ├── src/
 │   ├── data.py             # loading
 │   ├── preprocessing.py    # cleaning + train/test split
@@ -169,6 +222,7 @@ This table is updated after each practical class, so you can always see what cha
 | 6 | Ensembles | `oblique_random_forest()` and `adaboost()` in `src/model.py` (+ `adaboost_logistic()`, Challenge 2); their search spaces in `config.yaml`; `add_engineered_features()` in `src/preprocessing.py` (Challenge 1: `priors_per_adult_year`, `juv_total`, `juv_per_year_since_14`) |
 | 7 | Boosting and metrics | `gradient_boosting`, `hist_gradient_boosting` and `naive_bayes` in `_MODELS` with search spaces; several metrics from out-of-fold **probabilities** (`build_scorers()`, `cv.metrics`), one `cv.selection_metric` (ROC-AUC) for tuning and ranking; confusion matrix in the report; `corrected_paired_test()`; the scoreboard `results/runs.csv` (`save_scores()`). Plain-language explanation: `EXPLICACAO_SEMANAS_6_7.md` |
 | 8 | Feature selection (+ XGBoost) | `xgboost` in `_MODELS` with a search space (incl. `gamma`, `reg_alpha`); `VoteSelector` and `build_selector()` in `src/model.py` (Challenge B1: `feature_selection.method` = `vote`, `kbest` or `from_model`); `build_pipeline()` adds a `"select"` step between `"prep"` and `"model"` and takes a cache folder (`memory`); a `feature_selection` section in `config.yaml`, whose search space is tuned with the model; `main.py` prints the features kept; `feature_selection` and `seconds` columns on the scoreboard; the selection setting in the report header; `xgboost` added to `requirements.txt` |
+| 9 | Beyond COMPAS (option A: Adult income) | `main.py` takes the config file as an argument (`python main.py config_adult.yaml`) and predicts new, unlabelled rows (`predict_new()`, config `predict`); `config_adult.yaml` with its own cleaning rules, features and output folder; no COMPAS column names left in `src/`: engineered features are named sets chosen in the config (`engineered_features`), the fairness report's comparison score is optional (`fairness.reference`), the columns kept for it are listed in the config (`data.extras_columns`), and missing cleaning sections are allowed; `predictions/adult_new_predictions.csv` |
 
 ## Environment setup
 
@@ -225,10 +279,11 @@ That's it -- activate, then run. If you don't see `(venv)` at the start of your 
 With the environment active (see above), from the project's root
 folder, on any OS:
 ```bash
-python main.py
+python main.py                      # COMPAS (config.yaml)
+python main.py config_adult.yaml    # week 9: Adult income, or any other config file
 ```
 
-This loads `config.yaml`, loads and preprocesses the data, trains the model, and prints:
+This loads the config file (`config.yaml` if none is given), loads and preprocesses the data, trains the model, and prints:
 - **train accuracy and test accuracy, side by side.** Comparing the two is how you catch overfitting: if the model looks much better on the data it was trained on than on data it's never seen, it has memorised rather than learned something that generalises. 
 - a classification report on the test set
 - a false-positive-rate-by-race comparison between our model and

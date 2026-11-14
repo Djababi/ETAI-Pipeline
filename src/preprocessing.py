@@ -48,24 +48,23 @@ def data_cleaning(df: pd.DataFrame, clean_rules: dict) -> pd.DataFrame:
     out = df.copy()
 
     # placeholder tokens are missing values in disguise
-    for col in df.select_dtypes(include="object").columns:
+    for col in df.select_dtypes(include=["object", "str"]).columns:   # pandas 3 reads text as "str"
         out.loc[out[col].astype(str).str.strip().isin(clean_rules['placeholder_tokens']), col] = np.nan
 
-    # one spelling per category
-    for col, mapping in clean_rules['canonical_categories'].items():
+    # one spelling per category (week 9: optional -- a dataset without spelling variants has none)
+    for col, mapping in (clean_rules.get('canonical_categories') or {}).items():
         cleaned = out[col].str.strip()#clean spaces in the begining and in the ending of the gategory
         out[col] = cleaned.str.lower().map(mapping).fillna(cleaned)
 
     # columns that should be numeric but loaded as text because of the placeholders
-    for col in clean_rules['numeric_text_columns']:
+    for col in clean_rules.get('numeric_text_columns') or []:
         if col in out.columns:
             out[col] = pd.to_numeric(out[col].replace(list(clean_rules['placeholder_tokens']), np.nan), errors="coerce")
 
     # domain rules: impossible values become NaN ("impossible but not missing" is still missing)
-    flag_invalid_values(out, clean_rules['validity_rules'])       
-          
+    flag_invalid_values(out, clean_rules.get('validity_rules') or {})
 
-    return out.drop(columns=[c for c in clean_rules['redundant_columns'] if c in out.columns])
+    return out.drop(columns=[c for c in clean_rules.get('redundant_columns') or [] if c in out.columns])
 
 #CLEANING DATA AUX METHODS----------------------------------------------------------------
 
@@ -130,7 +129,9 @@ def split_features_target(df: pd.DataFrame, data_config: dict, mnar_indicator_so
     df = add_missingness_indicators(df, mnar_indicator_sources)
     y = df[target] if target in df.columns else None
 
-    extras_cols = [c for c in [sensitive_attr, "score_text"] if c in df.columns]
+    # week 9: kept for the fairness report -- the sensitive attribute, plus `extras_columns` from the
+    # config (COMPAS: its own score_text, to compare with). No dataset's column names are written here.
+    extras_cols = [c for c in [sensitive_attr, *data_config.get("extras_columns", [])] if c in df.columns]
     extras = df[extras_cols].copy() if extras_cols else None
 
     always_drop = set(drop_columns) | {target, sensitive_attr}
@@ -206,17 +207,37 @@ def build_preprocessor(preprocessing_config: dict) -> ColumnTransformer:
 #------------------------------------------------------
 
 
-def add_engineered_features(df: pd.DataFrame) -> pd.DataFrame:
-    # EXAMPLE (Challenge 1). Fixed formulas only -- nothing is learned, so this is safe before the split.
-    out = df.copy()
-
+def _compas_features(out: pd.DataFrame) -> pd.DataFrame:
+    """Week 6, Challenge 1 (COMPAS only)."""
     juv = ["juv_fel_count", "juv_misd_count", "juv_other_count"]
     out["juv_total"] = out[juv].sum(axis=1)
 
     out['total_priors'] = out[["juv_total", 'priors_count']].sum(axis=1)
     out["juv_per_year_since_14"] = out["juv_total"] / (out["age"] - 13).clip(lower=1)
-    
-
-
     out["priors_per_adult_year"] = out["priors_count"] / (out["age"] - 17).clip(lower=1)   # NaN stays NaN -> imputed later
+    return out
+
+
+def _capital_features(out: pd.DataFrame) -> pd.DataFrame:
+    """Week 9 (Adult): net capital result, and a flag for having any capital gain (92% have none)."""
+    out["capital_net"] = out["capital_gain"] - out["capital_loss"]
+    out["has_capital_gain"] = (out["capital_gain"] > 0).astype(int)
+    return out
+
+
+# week 9: each dataset names the feature sets it wants in its config (`engineered_features`)
+_FEATURE_SETS = {"compas": _compas_features, "capital": _capital_features}
+
+
+def add_engineered_features(df: pd.DataFrame, feature_sets: list = None) -> pd.DataFrame:
+    """
+    Adds the feature sets named in `feature_sets` (config `engineered_features`). Fixed formulas
+    only -- nothing is learned, so this is safe before the split, and on new data too. A new
+    column only reaches the model if it is also listed in `numeric_features`.
+    """
+    out = df.copy()
+    for name in feature_sets or []:
+        if name not in _FEATURE_SETS:
+            raise ValueError(f"Unknown engineered_features entry: {name}. Options: {list(_FEATURE_SETS)}")
+        out = _FEATURE_SETS[name](out)
     return out
