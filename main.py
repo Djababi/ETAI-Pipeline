@@ -90,6 +90,7 @@ def main():
     selection_metric = cv_config["selection_metric"]
     scorers = build_scorers(metrics)
     n_jobs = cv_config.get("n_jobs", 1)
+    
     # week 8: feature selection is a step of the pipeline (re-fit in every fold, never on all rows)
     selection_config = config.get("feature_selection") or {}
     selection_enabled = selection_config.get("enabled", False)
@@ -102,6 +103,7 @@ def main():
     # a new, empty cache folder per run: fitted prep + select steps are reused across trials, never across runs
     cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
     pipeline = build_pipeline(config['preprocessing'], config["model"], selection_config, memory=cache_dir)
+    
     # the no-model floor: a dummy on the same folds -- every real model must beat it
     floor_pipeline = build_pipeline(config['preprocessing'], {"type": "dummy"})
     floor_scores, _ = cross_validate_pipeline(floor_pipeline, X_dev, y_dev, cv,
@@ -159,6 +161,7 @@ def main():
     for name in metrics:
         print(f"  {name:<18s} {final_scores[name].mean():.3f} ± {final_scores[name].std(ddof=1):.3f}")
     report += "\n\n" + oof_classification_report(y_dev, oof_proba)
+    
     # week 9: the comparison with an existing score (COMPAS's own) only runs if the config names one
     report += "\n" + fairness_report(y_dev, oof_proba, extras_dev, sensitive_attr=config["data"]["sensitive_attr"],
                                      reference=(config.get("fairness") or {}).get("reference"))

@@ -89,11 +89,15 @@ preprocessing:
 
     'random_state': 42,
 
-    'imputation': {'numeric_strategy': 'median',
-                    'categorical_strategy': 'most_frequent'}
-                    
-    }
-
+    'imputation': { # target encoder's folds and the model-based imputers
+                    numeric_strategy: "median", # median | mean | knn | iterative | random_forest
+                    categorical_strategy: "most_frequent",
+                    n_neighbors: 5,                                  # knn
+                    max_iter: 10,                                    # iterative, random_forest
+                    n_estimators: 50                                # random_forest (trees per column)}
+                  
+                    }
+  }
 
 cv:
   n_splits: 5
