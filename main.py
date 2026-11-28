@@ -9,14 +9,16 @@ This orchestrates the full pipeline:
     load config -> load data -> clean -> engineered features -> split (development / locked test)
     -> [feature selection inside the pipeline] -> no-model floor + cross-validate on development (every metric) -> [tune: nested CV + Optuna study]
     -> reports -> refit final model -> save results + scoreboard row -> [predict new rows]
+
 """
+import copy
 import os
 import shutil
 import sys
 import tempfile
 import time
 from datetime import datetime
-
+import joblib
 import pandas as pd
 import yaml
 from sklearn.model_selection import StratifiedKFold
@@ -27,7 +29,7 @@ from src.preprocessing import (
 )
 from src.model import build_pipeline, describe_selection
 from src.evaluate import (
-    build_cv, build_scorers, cross_validate_pipeline, cv_report, oof_classification_report, fairness_report,
+    build_cv, build_scorers, cross_validate_pipeline, cv_report, oof_classification_report, fairness_report, compare_pipelines
 )
 from src.tuning import tune_pipeline, nested_cross_validate, tuning_report
 from src.results import save_run, save_scores
@@ -62,12 +64,40 @@ def predict_new(pipeline, config: dict) -> str:
             f"(threshold {threshold}, {out['prediction'].mean():.1%} predicted 1) -> {predict_config['output']}")
 
 
+def pipeline_with_imputer(config, strategy, cache_dir):
+    """
+    Change the numeric imputer strategy for the pipeline
+    """
+    prep = copy.deepcopy(config['preprocessing'])
+    prep['imputation']['numeric_strategy'] = strategy
+    return build_pipeline(prep, config['model'], config.get("feature_selection"), memory=cache_dir)  
+
+
+
+def build_search_space(config:dict) ->dict:
+    """
+    Build the search space of hyperparameters for the choosed model type    
+    """
+    model_type = config['model']['type']
+    spaces = config['tuning'].get('search_spaces') or {}
+    if model_type not in spaces:
+        raise ValueError(f"No search space for '{model_type}' under tuning.search_spaces.")
+    space = dict(spaces['model_type'])
+    sel = config.get('feature_selection') or {}
+    if sel.get('enabled',False):
+        space.update((sel['search_spaces'][sel['method']]))
+    
+    return space
+
+
+
 def main():
     config_path = sys.argv[1] if len(sys.argv) > 1 else "config.yaml"   # week 9: one config per problem
     config = load_config(config_path)
     run = datetime.now().strftime("%Y%m%d_%H%M%S")
     start = time.time()
     model_type = config["model"]["type"]
+    corrected_test = config['corrected_test']['enabled']
 
     df = load_data(config["data"]["path"])
     df = data_cleaning(df, config['diagnostics'])
@@ -119,6 +149,25 @@ def main():
               + f"\n\nNo-model floor (dummy, same folds): {selection_metric} = {floor:.3f}")
     final_scores = fold_scores
 
+    #week 10:Corrected Test
+    if corrected_test:
+        imp_a,  imp_b = 'mean', 'knn'
+        t_cfg = config['tuning']
+        inner_cv =  StratifiedKFold(n_splits=t_cfg["n_splits"], shuffle=True, random_state=t_cfg["random_state"])
+        result = compare_pipelines(
+            pipeline_with_imputer(config, imp_a, cache_dir),
+            pipeline_with_imputer(config, imp_b, cache_dir),
+            X_dev, y_dev, cv, scorers, selection_metric, search_space = None, inner_cv = inner_cv, n_trials = t_cfg['n_trials'], seed = t_cfg['random_state'],
+            n_jobs = n_jobs 
+        )
+
+    print(f'\nCorrected_paired t-test({imp_a} vs {imp_b}): {result}')
+    save_scores('results/corrected_runs.csv',
+                
+                {'run': run, 'data': config['data']['path'], 'model': model_type, 'metric': selection_metric, 'a':imp_a, 'b':imp_b})
+    
+    
+
     # week 5: hyperparameter tuning -- on the development set only, every candidate scored by
     # CV of the whole pipeline (see src/tuning.py)
     tuning_config = config.get("tuning", {})
@@ -157,6 +206,7 @@ def main():
                   else f"    {name.replace('model__', ''):<20s} {value}")
         report += "\n\n" + tuning_report(study, final_scores, selection_metric)
 
+
     print(f"\nAll metrics ({'tuned model' if tuning_enabled else 'default hyperparameters'}, mean ± std)")
     for name in metrics:
         print(f"  {name:<18s} {final_scores[name].mean():.3f} ± {final_scores[name].std(ddof=1):.3f}")
@@ -171,16 +221,28 @@ def main():
     pipeline.fit(X_dev, y_dev)
     refit = f"Final model: {model_type} refit on all {len(X_dev)} development rows."
     report += "\n" + refit + "\n"
+
+    #week 10: The final fited pipeline
+    model_path = config.get('output',{}).get('model_path', 'model/models.joblib')
+    os.makedirs(os.path.dirname(model_path) or '.', exist_ok=True)
+    pipeline.set_params(memory=None) #The cach folder was deleted; the saved model doesn't need it
+    joblib.dump(pipeline, model_path)
+    
     if selection_enabled:
         kept = list(pipeline[:-1].get_feature_names_out())
         n_features = len(pipeline.named_steps["prep"].get_feature_names_out())
         kept_line = f"Features kept: {len(kept)} of {n_features}: {', '.join(kept)}"
         print(f"\n{kept_line}")
         report += kept_line + "\n"
-    if config.get("predict"):   # week 9: the refit model predicts the new, unlabelled rows
+
+
+    # week 9: the refit model predicts the new, unlabelled rows
+    if config.get("predict"): 
         predictions = predict_new(pipeline, config)
         print(f"\n{predictions}")
         report += predictions + "\n"
+
+    
 
     # week 7: one row per run on the scoreboard -- only runs on the same data and metric are compared
     row = {"run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,
@@ -190,9 +252,11 @@ def main():
            "std": final_scores["validation"].std(ddof=1), "untuned": untuned, "floor": floor,
            "seconds": round(time.time() - start),
            **{f"fold_{i}": score for i, score in enumerate(final_scores["validation"], start=1)}}
+
+    
     runs = save_scores(config.get("output", {}).get("scoreboard", "results/runs.csv"), row)
     same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)]
-    same = same.fillna({"feature_selection": "off"})   # runs from before week 8 had no selection step
+    #same = same.fillna({"feature_selection": "off"})   # runs from before week 8 had no selection step
     board = (same.sort_values("mean", ascending=False)
              [["run", "model", "tuned", "feature_selection", "encoder", "scaler", "mean", "std", "untuned", "floor"]]
              .rename(columns={"mean": selection_metric})

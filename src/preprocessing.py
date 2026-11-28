@@ -15,7 +15,8 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
-from sklearn.impute import IterativeImputer, KNNImputer, SimpleImputer
+from sklearn.impute import KNNImputer, SimpleImputer
+from sklearn.experimental import enable_iterative_imputer as II
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.preprocessing import (
     OneHotEncoder, OrdinalEncoder,  TargetEncoder, StandardScaler, MinMaxScaler, RobustScaler,
@@ -176,8 +177,8 @@ _NUMERIC_IMPUTERS = {
     "median": lambda cfg, seed: SimpleImputer(strategy="median"),
     "mean": lambda cfg, seed: SimpleImputer(strategy="mean"),
     "knn": lambda cfg, seed: KNNImputer(n_neighbors=cfg.get("n_neighbors", 5)),
-    "iterative": lambda cfg, seed: IterativeImputer(max_iter=cfg.get("max_iter", 10), random_state=seed),
-    "random_forest": lambda cfg, seed: IterativeImputer(
+    "iterative": lambda cfg, seed: II(max_iter=cfg.get("max_iter", 10), random_state=seed),
+    "random_forest": lambda cfg, seed: II(
         estimator=RandomForestRegressor(n_estimators=cfg.get("n_estimators", 50), min_samples_leaf=5,
                                         random_state=seed, n_jobs=-1),
         max_iter=cfg.get("max_iter", 10), random_state=seed),

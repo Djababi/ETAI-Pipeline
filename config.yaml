@@ -197,7 +197,7 @@ model:
 # Week 8: a learned step between preprocessing and the model. It looks at the labels, so it is
 # inside the Pipeline and re-fit on the training rows of every fold (never selected on all rows).
 feature_selection:
-  enabled: true
+  enabled: false
   method: "vote"        # vote (3 models vote) | kbest (best k by F-test) | from_model (random forest importances)
   min_votes: 2          # vote:  1 (keep almost all) .. 3 (keep only unanimous)
   k: 6                  # kbest: how many features to keep (13 after preprocessing)
@@ -210,9 +210,18 @@ feature_selection:
     from_model:
       select__threshold: {type: categorical, choices: ["0.5*mean", "mean", "median"]}
 
+corrected_test: 
+  enabled: true, 
+  pipeline_a: mean, 
+  pipeline_b: knn
+  
+
 output:
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file
   # week 7: one row per run. Delete it when the data, cleaning or CV folds change (runs are no longer comparable).
   scoreboard: "results/runs.csv"
+
+  #week 10: Final fitted Pipeline to predict new data
+  model_path: 'models/model.joblib'
 
 

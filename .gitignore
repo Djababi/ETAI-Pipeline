@@ -9,3 +9,4 @@ results_adult/
 notebooks/
 *.pdf
 *.md
+models/

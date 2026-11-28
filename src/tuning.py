@@ -115,3 +115,4 @@ def tuning_report(study, nested_scores: pd.DataFrame, selection_metric: str, top
         f"  optimism = {inner - outer:+.3f}   -> report the honest one",
     ]
     return "\n".join(lines)
+

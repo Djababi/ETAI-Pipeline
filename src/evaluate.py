@@ -8,6 +8,7 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import StratifiedKFold, cross_validate
 
+from  .tuning  import nested_cross_validate
 
 def build_cv(cv_config: dict) -> StratifiedKFold:
     """The splitter, built from config.yaml's `cv` section. Same random_state = same folds
@@ -32,6 +33,26 @@ def build_scorers(metrics: list) -> dict:
         else:
             scorers[name] = get_scorer(name)
     return scorers
+
+def compare_pipelines(pipe_a,pipe_b, X, y, cv, scorers, selection_metric,
+                     search_space =None, inner_cv  = None, n_trials = 0, seed = 0, n_jobs = 1)-> dict:
+
+    """
+    Scores both pipelines on the same outer folds (nested CV if search_scape  is given) 
+    and runs the cross_validate_pipeline for the 2 model's validations scores.  
+    """
+
+    def score (p):
+        if search_space:
+            s, _ = nested_cross_validate(p, X,y, cv, inner_cv, scorers, selection_metric, search_space, n_trials, seed, n_jobs)
+        else:
+            s, _ = cross_validate_pipeline(p, X, y, cv, scorers, selection_metric= selection_metric, n_jobs=n_jobs)
+
+        return s['validation']
+
+    a, b = score(pipe_a), score(pipe_b)
+    k = cv.get_n_splits()
+    return {'mean_a': a.mean(), 'mean_b':b.mean(), **corrected_paired_test(a,b,test_train_ratio=1/(k - 1))}
 
 
 def cross_validate_pipeline(pipeline, X, y, cv, scorers: dict, selection_metric: str, n_jobs: int = 1):
@@ -82,7 +103,6 @@ def oof_classification_report(y_true, oof_proba, threshold: float = 0.5) -> str:
                       columns=["predicted 0", "predicted 1"])
     return (f"Out-of-fold predictions, development set (threshold {threshold}):\n\n"
             f"{cm.to_string()}\n\n{classification_report(y_true, y_pred, zero_division=0)}")
-
 
 def corrected_paired_test(scores_a, scores_b, test_train_ratio: float) -> dict:
     """
