@@ -1,5 +1,5 @@
 from src.preprocessing import (
-    data_cleaning, split_features_target
+    data_cleaning, split_features_target, add_engineered_features
 )
 import pandas as pd
 import yaml
@@ -9,6 +9,7 @@ import joblib
 def predict(df: pd.DataFrame, pipeline, config: dict) -> pd.DataFrame:
     """Returns the id, the probability of the positive class and the prediction (at 0.5) for every row."""
     clean = data_cleaning(df, config["diagnostics"])
+    clean = add_engineered_features(clean, config.get("engineered_features"))   # same features as training
     X, _, _ = split_features_target(clean, config["data"], config["preprocessing"]["mnar_indicator_sources"])
     probability = pipeline.predict_proba(X)[:, 1]
     return pd.DataFrame({"id": df[config["diagnostics"]["id_column"]],

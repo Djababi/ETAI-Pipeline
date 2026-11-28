@@ -210,11 +210,17 @@ feature_selection:
     from_model:
       select__threshold: {type: categorical, choices: ["0.5*mean", "mean", "median"]}
 
+# Week 12: a learned step after preprocessing that appends how unusual each person is (fitted per fold)
+anomaly:
+  method: "none"        # none | isolation_forest | lof
+  n_neighbors: 20       # lof: larger than the largest group of identical rows (14 on COMPAS)
+  random_state: 42      # isolation_forest
+
 corrected_test: 
-  enabled: true, 
-  pipeline_a: mean, 
-  pipeline_b: knn
-  
+  enabled: true 
+  pipeline_a: 'mean' 
+  pipeline_b: 'knn'
+
 
 output:
   results_dir: "results"   # each run's full report is saved here as a timestamped .txt file

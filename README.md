@@ -1,6 +1,27 @@
 
 ## Conclusions
 
+### week 12: Outliers (anomaly score as a feature)
+
+**Guess:** no gain. The model already sees `priors_count` and the juvenile counts, which are the columns that make someone "unusual".
+
+**Who are the outliers?** Top 5% by score vs everyone else (development set, base rate 0.45):
+
+| Detector | Top 5% reoffend | Rest |
+|---|---|---|
+| Isolation Forest | 0.73 | 0.44 |
+| LOF (k = 20) | 0.54 | 0.45 |
+
+**Results** (XGBoost, the same 5 folds, ROC-AUC; corrected paired t-test against `none`):
+
+| Anomaly | Default params | Tuned (nested CV) | Tuned vs none: diff · wins · p |
+|---|---|---|---|
+| none | 0.695 | 0.726 ± 0.014 | — |
+| isolation_forest | 0.689 | 0.726 ± 0.015 | +0.000 · 2/5 · p = 0.80 |
+| lof | 0.689 | 0.725 ± 0.014 | −0.001 · 0/5 · p = 0.12 |
+
+**Was the guess right?** Yes. Neither score helps. Isolation Forest flags people who reoffend a lot, but only because it isolates extreme `priors_count` and juvenile counts, which XGBoost already splits on. LOF hardly separates the classes. Without tuning, the extra column even costs 0.006, because it is one more column to overfit. I keep `method: "none"`.
+
 ### week 9: Beyond COMPAS (option A: Adult income)
 
 The same pipeline, now on a second dataset: **does a person earn more than 50,000 USD a year?** (UCI Adult, 1994 US Census, `data/adult_train.csv`, 6,000 people, 24% earn > 50K).
@@ -223,6 +244,7 @@ This table is updated after each practical class, so you can always see what cha
 | 7 | Boosting and metrics | `gradient_boosting`, `hist_gradient_boosting` and `naive_bayes` in `_MODELS` with search spaces; several metrics from out-of-fold **probabilities** (`build_scorers()`, `cv.metrics`), one `cv.selection_metric` (ROC-AUC) for tuning and ranking; confusion matrix in the report; `corrected_paired_test()`; the scoreboard `results/runs.csv` (`save_scores()`). Plain-language explanation: `EXPLICACAO_SEMANAS_6_7.md` |
 | 8 | Feature selection (+ XGBoost) | `xgboost` in `_MODELS` with a search space (incl. `gamma`, `reg_alpha`); `VoteSelector` and `build_selector()` in `src/model.py` (Challenge B1: `feature_selection.method` = `vote`, `kbest` or `from_model`); `build_pipeline()` adds a `"select"` step between `"prep"` and `"model"` and takes a cache folder (`memory`); a `feature_selection` section in `config.yaml`, whose search space is tuned with the model; `main.py` prints the features kept; `feature_selection` and `seconds` columns on the scoreboard; the selection setting in the report header; `xgboost` added to `requirements.txt` |
 | 9 | Beyond COMPAS (option A: Adult income) | `main.py` takes the config file as an argument (`python main.py config_adult.yaml`) and predicts new, unlabelled rows (`predict_new()`, config `predict`); `config_adult.yaml` with its own cleaning rules, features and output folder; no COMPAS column names left in `src/`: engineered features are named sets chosen in the config (`engineered_features`), the fairness report's comparison score is optional (`fairness.reference`), the columns kept for it are listed in the config (`data.extras_columns`), and missing cleaning sections are allowed; `predictions/adult_new_predictions.csv` |
+| 12 | Outliers | `AnomalyScore` in `src/preprocessing.py` (Isolation Forest or LOF, fitted per fold, appends `anomaly_score`); `build_pipeline(..., anomaly_config)` adds an `"anomaly"` step after `"prep"`; `anomaly` section in `config.yaml`; anomaly method in the runs table, scoreboard and report header; `predict.py` builds the engineered features and the cleaning skips absent columns (`score_text`) |
 
 ## Environment setup
 

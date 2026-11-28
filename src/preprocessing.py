@@ -23,7 +23,51 @@ from sklearn.preprocessing import (
 )
 from sklearn.model_selection import StratifiedKFold
 from category_encoders import CountEncoder
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.ensemble import IsolationForest
+from sklearn.neighbors import LocalOutlierFactor
+
+
+class AnomalyScore(TransformerMixin, BaseEstimator):
+    """
+    Week 12: appends one column, `anomaly_score`, to the preprocessed features (higher = more
+    unusual than the training rows). `method`: "isolation_forest" (s(x), ~0.5 ordinary, ~1 anomaly)
+    or "lof" (~1 ordinary; `n_neighbors` must exceed the largest group of identical rows).
+    Fitted on the training rows only, so it runs unchanged in CV and on new data.
+    """
+
+    def __init__(self, method: str = "isolation_forest", n_neighbors: int = 20, random_state=None):
+        self.method = method
+        self.n_neighbors = n_neighbors
+        self.random_state = random_state
+
+    def fit(self, X, y=None):
+        if self.method == "isolation_forest":
+            self.detector_ = IsolationForest(random_state=self.random_state)
+        elif self.method == "lof":
+            self.detector_ = LocalOutlierFactor(n_neighbors=self.n_neighbors, novelty=True)
+        else:
+            raise ValueError(f"Unknown anomaly method: {self.method}. Options: isolation_forest, lof")
+        self.detector_.fit(X)
+        self.n_features_in_ = np.asarray(X).shape[1]
+        return self
+
+    def fit_transform(self, X, y=None):
+        """LOF scores its own training rows without counting each row as its own neighbour."""
+        self.fit(X)
+        if self.method == "lof":
+            return np.column_stack([X, -self.detector_.negative_outlier_factor_])
+        return self.transform(X)
+
+    def transform(self, X):
+        return np.column_stack([X, -self.detector_.score_samples(X)])
+
+    def get_feature_names_out(self, input_features=None):
+        if input_features is None:
+            input_features = [f"x{i}" for i in range(self.n_features_in_)]
+        return np.append(np.asarray(input_features, dtype=object), "anomaly_score")
+
+
 def preprocess(
     df: pd.DataFrame,
     data_config:dict,
@@ -55,6 +99,8 @@ def data_cleaning(df: pd.DataFrame, clean_rules: dict) -> pd.DataFrame:
 
     # one spelling per category (week 9: optional -- a dataset without spelling variants has none)
     for col, mapping in (clean_rules.get('canonical_categories') or {}).items():
+        if col not in out.columns:   # e.g. new people to predict have no score_text
+            continue
         cleaned = out[col].str.strip()#clean spaces in the begining and in the ending of the gategory
         out[col] = cleaned.str.lower().map(mapping).fillna(cleaned)
 

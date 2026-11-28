@@ -70,7 +70,8 @@ def pipeline_with_imputer(config, strategy, cache_dir):
     """
     prep = copy.deepcopy(config['preprocessing'])
     prep['imputation']['numeric_strategy'] = strategy
-    return build_pipeline(prep, config['model'], config.get("feature_selection"), memory=cache_dir)  
+    return build_pipeline(prep, config['model'], config.get("feature_selection"), memory=cache_dir,
+                          anomaly_config=config.get("anomaly"))  
 
 
 
@@ -125,14 +126,17 @@ def main():
     selection_config = config.get("feature_selection") or {}
     selection_enabled = selection_config.get("enabled", False)
     selection = describe_selection(selection_config)
+    anomaly_config = config.get("anomaly") or {}          # week 12: anomaly score as a feature
+    anomaly = anomaly_config.get("method", "none")
     print(f"Config: {config_path}   |   data: {config['data']['path']}")
     print(f"Model: {model_type}   |   selection metric: {selection_metric}   |   "
-          f"{cv_config['n_splits']}-fold CV   |   feature selection: {selection}")
+          f"{cv_config['n_splits']}-fold CV   |   feature selection: {selection}   |   anomaly: {anomaly}")
     print(f"Data:  {len(X_dev)} development rows   |   {len(X_test)} test rows locked away (not used)")
 
     # a new, empty cache folder per run: fitted prep + select steps are reused across trials, never across runs
     cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
-    pipeline = build_pipeline(config['preprocessing'], config["model"], selection_config, memory=cache_dir)
+    pipeline = build_pipeline(config['preprocessing'], config["model"], selection_config, memory=cache_dir,
+                              anomaly_config=anomaly_config)
     
     # the no-model floor: a dummy on the same folds -- every real model must beat it
     floor_pipeline = build_pipeline(config['preprocessing'], {"type": "dummy"})
@@ -161,10 +165,9 @@ def main():
             n_jobs = n_jobs 
         )
 
-    print(f'\nCorrected_paired t-test({imp_a} vs {imp_b}): {result}')
-    save_scores('results/corrected_runs.csv',
-                
-                {'run': run, 'data': config['data']['path'], 'model': model_type, 'metric': selection_metric, 'a':imp_a, 'b':imp_b})
+        print(f'\nCorrected_paired t-test({imp_a} vs {imp_b}): {result}')
+        save_scores('results/corrected_runs.csv',
+                    {'run': run, 'data': config['data']['path'], 'model': model_type, 'metric': selection_metric, 'a':imp_a, 'b':imp_b})
     
     
 
@@ -230,7 +233,7 @@ def main():
     
     if selection_enabled:
         kept = list(pipeline[:-1].get_feature_names_out())
-        n_features = len(pipeline.named_steps["prep"].get_feature_names_out())
+        n_features = len(pipeline[:-2].get_feature_names_out())   # everything before "select" (anomaly score included)
         kept_line = f"Features kept: {len(kept)} of {n_features}: {', '.join(kept)}"
         print(f"\n{kept_line}")
         report += kept_line + "\n"
@@ -246,7 +249,7 @@ def main():
 
     # week 7: one row per run on the scoreboard -- only runs on the same data and metric are compared
     row = {"run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,
-           "feature_selection": selection, "encoder": config["preprocessing"]["encoder"], "scaler": config["preprocessing"]["scaler"],
+           "feature_selection": selection, "anomaly": anomaly, "encoder": config["preprocessing"]["encoder"], "scaler": config["preprocessing"]["scaler"],
            "params": str(config["model"].get("params")), "tuned_params": str(study.best_params) if tuning_enabled else "",
            "metric": selection_metric, "mean": final_scores["validation"].mean(),
            "std": final_scores["validation"].std(ddof=1), "untuned": untuned, "floor": floor,
@@ -258,7 +261,7 @@ def main():
     same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)]
     #same = same.fillna({"feature_selection": "off"})   # runs from before week 8 had no selection step
     board = (same.sort_values("mean", ascending=False)
-             [["run", "model", "tuned", "feature_selection", "encoder", "scaler", "mean", "std", "untuned", "floor"]]
+             [["run", "model", "tuned", "feature_selection", "anomaly", "encoder", "scaler", "mean", "std", "untuned", "floor"]]
              .rename(columns={"mean": selection_metric})
              .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
     print(f"\nScoreboard (runs on the same data and metric; best first)\n{board}")

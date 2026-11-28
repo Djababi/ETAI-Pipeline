@@ -5,6 +5,7 @@ Printing to the terminal is fine while you're watching it happen, but it's gone 
 
 Week 7: every run also adds one row to the scoreboard (`results/runs.csv`), so all runs can be compared.
 Week 8: the header records the feature-selection setting.
+Week 12: and the anomaly-score method.
 """
 import os
 
@@ -31,6 +32,7 @@ def save_run(results_dir: str, run: str, config: dict, report_text: str) -> str:
         f"CV: {cv['n_splits']} folds  selection metric: {cv['selection_metric']}  "
         f"metrics: {', '.join(cv['metrics'])}\n"
         f"Feature selection: {describe_selection(config.get('feature_selection'))}\n"
+        f"Anomaly score: {(config.get('anomaly') or {}).get('method', 'none')}\n"
     )
     tuning = config.get("tuning", {})
     if tuning.get("enabled", False):
