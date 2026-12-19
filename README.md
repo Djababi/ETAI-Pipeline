@@ -17,8 +17,9 @@ Model: XGBoost with default hyperparameters (`tuning.enabled: false`), feature s
 
 **Same order? Almost.** Both put `priors_per_adult_year` (prior offences per year of adult life) clearly first. After that the order changes, for two reasons:
 
-- **They measure different things.** Permutation importance asks "does the model get worse without this column?". SHAP asks "how much does this column move the predictions?".
-- **The columns repeat each other.** `age` and `age_cat` both say how old the person is, so they share the importance. The values in 2nd to 4th place are also very close, so their exact order is not reliable.
+- **They measure different things.** Permutation importance asks "how much worse does the model get if I shuffle this column's values between people?". SHAP asks "how much does this column move the predictions?".
+
+- **The columns repeat each other.** `age` and `age_cat` both say how old the person is, so they share the importance. The values in 2nd to 4th place are also very close, so their exact order is noise.
 
 In short: the model mostly looks at **prior offences and age**.
 
