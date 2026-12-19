@@ -109,7 +109,7 @@ cv:
   n_jobs: -1
 
 tuning:
-  enabled: true
+  enabled: false
   n_trials: 15
   n_splits: 5                                       # folds that score each candidate
   random_state: 42                                  # seeds the sampler and those folds
@@ -210,11 +210,23 @@ feature_selection:
     from_model:
       select__threshold: {type: categorical, choices: ["0.5*mean", "mean", "median"]}
 
+
 # Week 12: a learned step after preprocessing that appends how unusual each person is (fitted per fold)
 anomaly:
   method: "none"        # none | isolation_forest | lof
   n_neighbors: 20       # lof: larger than the largest group of identical rows (14 on COMPAS)
   random_state: 42      # isolation_forest
+
+#week 14:  explanability configurations for LIME,SHAP and permutation importance
+
+explain: 
+    enabled: true
+    n_rows: 1000              # development rows SHAP explains for the global plots
+    n_background: 100         # rows that define "the average person" for SHAP
+    n_repeats: 5              # permutation importance: shuffles per column and fold
+    lime_num_features: 5      # features LIME's local linear model may use
+    random_state: 42
+    ids: [9783, 2656]          # values of diagnostics.id_column; ids not in the development set are skipped
 
 corrected_test: 
   enabled: true 

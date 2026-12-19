@@ -34,6 +34,7 @@ from src.evaluate import (
 from src.tuning import tune_pipeline, nested_cross_validate, tuning_report
 from src.results import save_run, save_scores
 
+from src.explain import explain_global, explain_rows
 
 def load_config(path: str = "config.yaml") -> dict:
     with open(path, "r", encoding="utf-8") as f:
@@ -266,6 +267,20 @@ def main():
              .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
     print(f"\nScoreboard (runs on the same data and metric; best first)\n{board}")
     report += f"\nScoreboard:\n{board}\n"
+
+    #week 14: final model explanations 
+    explanation_config = config.get('explain', {})
+    if explanation_config.get('enabled', False):
+        results_dir = config.get("output", {}).get("results_dir", "results") 
+        explain_dir = os.path.join(results_dir, f"explain_{run}")
+        ids = df[config['diagnostics']['id_column']].loc[X_dev.index]
+        rows = X_dev[ids.isin(explanation_config["ids"]).to_numpy()]
+        rows.index = ids[rows.index]
+        explanations = explain_global(pipeline, X_dev, y_dev, cv, config, explain_dir)
+        
+        explanations += explain_rows(pipeline, X_dev, rows, config, explain_dir)
+        print(explanations)
+        report+= explanations
 
     shutil.rmtree(cache_dir, ignore_errors=True)   # delete the cache folder and the fits stored in it
 

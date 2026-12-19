@@ -1,6 +1,56 @@
 
 ## Conclusions
 
+### week 14: Explanations (permutation importance, SHAP and LIME)
+
+Model: XGBoost with default hyperparameters (`tuning.enabled: false`), feature selection off, ROC-AUC 0.695 ± 0.018. `python main.py` saves all the plots in `results/explain_<run>/`.
+
+#### The 3 most important features
+
+| Rank | Permutation importance (drop in ROC-AUC) | SHAP (average change in the probability) |
+|---|---|---|
+| 1 | `priors_per_adult_year` (0.087) | `priors_per_adult_year` (0.117) |
+| 2 | `age` (0.027) | `age_cat` (0.053) |
+| 3 | `priors_count` (0.025) | `priors_count` (0.050) |
+
+![Both rankings](images/week14/rankings.png)
+
+**Same order? Almost.** Both put `priors_per_adult_year` (prior offences per year of adult life) clearly first. After that the order changes, for two reasons:
+
+- **They measure different things.** Permutation importance asks "does the model get worse without this column?". SHAP asks "how much does this column move the predictions?".
+- **The columns repeat each other.** `age` and `age_cat` both say how old the person is, so they share the importance. The values in 2nd to 4th place are also very close, so their exact order is not reliable.
+
+In short: the model mostly looks at **prior offences and age**.
+
+#### Two people in plain words
+
+SHAP starts from the average person (probability 0.51) and shows what moves this person up or down.
+
+**Person 9783: high probability (0.96).** 23 years old, with 6 prior offences.
+- **SHAP:** many priors in a short adult life raise the probability the most (+0.27), followed by being under 25 (+0.10).
+- **LIME:** the same reasons: many priors per year (+0.34), more than 4 priors (+0.16) and being under 25 (+0.12).
+
+![Person 9783](images/week14/person_9783.png)
+
+**Person 2656: low probability (0.14).** 58 years old, with 1 prior offence.
+- **SHAP:** very few priors for such a long adult life lower the probability the most (−0.24), followed by being over 45 (−0.07).
+- **LIME:** the same reasons: few priors per year (−0.14) and being over 45 (−0.10).
+
+![Person 2656](images/week14/person_2656.png)
+
+**Do SHAP and LIME agree?** Yes on the main reasons and their direction, for both people. The numbers differ because SHAP compares with the average person, while LIME compares with made-up people who don't follow the rule.
+
+**Can we trust LIME?** Its fidelity (R²) says how well its simple model copies the real one, where 1 is perfect:
+
+| Person | Fidelity R² | Trust it? |
+|---|---|---|
+| 9783 | 0.48 | Partly: good for the main reasons, not for exact numbers |
+| 2656 | 0.15 | No: too low, so I use SHAP |
+
+I also ran LIME with 3 other seeds. The top reason stayed the same for person 9783, but changed for person 2656, which is another reason not to trust LIME there.
+
+These explanations describe what **the model** does. They don't prove that age or priors *cause* someone to reoffend.
+
 ### week 12: Outliers (anomaly score as a feature)
 
 **Guess:** no gain. The model already sees `priors_count` and the juvenile counts, which are the columns that make someone "unusual".
@@ -224,6 +274,7 @@ go on.
 │   ├── preprocessing.py    # cleaning + train/test split
 │   ├── model.py             # model construction
 │   ├── evaluate.py         # accuracy metrics + fairness check
+│   ├── explain.py          # week 14: permutation importance, SHAP, LIME
 │   ├── tuning.py           # hyperparameter tuning (Optuna) + nested CV
 │   └── results.py          # saves each run's report to disk
 ├── results/                # created automatically -- one file per run (not tracked in git)
@@ -245,6 +296,7 @@ This table is updated after each practical class, so you can always see what cha
 | 8 | Feature selection (+ XGBoost) | `xgboost` in `_MODELS` with a search space (incl. `gamma`, `reg_alpha`); `VoteSelector` and `build_selector()` in `src/model.py` (Challenge B1: `feature_selection.method` = `vote`, `kbest` or `from_model`); `build_pipeline()` adds a `"select"` step between `"prep"` and `"model"` and takes a cache folder (`memory`); a `feature_selection` section in `config.yaml`, whose search space is tuned with the model; `main.py` prints the features kept; `feature_selection` and `seconds` columns on the scoreboard; the selection setting in the report header; `xgboost` added to `requirements.txt` |
 | 9 | Beyond COMPAS (option A: Adult income) | `main.py` takes the config file as an argument (`python main.py config_adult.yaml`) and predicts new, unlabelled rows (`predict_new()`, config `predict`); `config_adult.yaml` with its own cleaning rules, features and output folder; no COMPAS column names left in `src/`: engineered features are named sets chosen in the config (`engineered_features`), the fairness report's comparison score is optional (`fairness.reference`), the columns kept for it are listed in the config (`data.extras_columns`), and missing cleaning sections are allowed; `predictions/adult_new_predictions.csv` |
 | 12 | Outliers | `AnomalyScore` in `src/preprocessing.py` (Isolation Forest or LOF, fitted per fold, appends `anomaly_score`); `build_pipeline(..., anomaly_config)` adds an `"anomaly"` step after `"prep"`; `anomaly` section in `config.yaml`; anomaly method in the runs table, scoreboard and report header; `predict.py` builds the engineered features and the cleaning skips absent columns (`score_text`) |
+| 14 | Explanations | `src/explain.py` (new): permutation importance, SHAP and LIME for the final model; `explain` section in `config.yaml`; `main.py` calls it after the scoreboard and saves the plots in `results/explain_<run>/`; `shap`, `lime` and `matplotlib` added to `requirements.txt` |
 
 ## Environment setup
 
